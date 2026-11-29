@@ -10,6 +10,7 @@ import time
 import espn_api
 
 import render
+import fx
 
 from dateutil import parser
 import pytz
@@ -18,6 +19,9 @@ import scoreboard_logo_config
 layout_team_pregame = scoreboard_logo_config.layout_team_pregame
 
 test_mode = False
+
+# each game's score the last time it was on screen, to spot score changes
+last_scores = {}     # gameId -> {'away': '14', 'home': '10'}
 favorites = ['Bears']
 team_ids, team_names_to_id = espn_api.get_team_ids()
 
@@ -160,13 +164,31 @@ def run_scoreboard(matrix, display_width, display_height):
                     'isHalftime':halftime}          
             
             
+            # has a live score changed since this game was last on screen?
+            scores_now = {side: str(info['score']) for side, info in homeAway.items()}
+            previous = last_scores.get(gameId)
+            last_scores[gameId] = scores_now
+            changed = {}
+            if scoreboard_type == 'in' and previous:
+                changed = {side: previous[side] for side in scores_now
+                           if side in previous and previous[side] != scores_now[side]}
+
             scoreboard = render.scoreboard(data, display_width, display_height, team_ids)    
             
             scoreboard = render.add_carousel_dots(scoreboard, count, game_carasol_len)
 
             #TV DELAY
             time.sleep(10)
-    
+
+            if changed:
+                # roll the old score over to the new one
+                print(f"Score change: {homeAway['away']['team']} {previous['away']}-{previous['home']} -> "
+                      f"{scores_now['away']}-{scores_now['home']} {homeAway['home']['team']}")
+                frames = ((render.add_carousel_dots(img, count, game_carasol_len), seconds)
+                          for img, seconds in render.score_change_frames(data, changed, display_width,
+                                                                         display_height, team_ids))
+                fx.play(matrix, frames)
+
             matrix.SetImage(scoreboard.convert('RGB'), 0,0 )
             
             sleep_delay = 9
