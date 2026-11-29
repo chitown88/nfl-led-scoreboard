@@ -177,16 +177,20 @@ def run_scoreboard(matrix, display_width, display_height):
             
             scoreboard = render.add_carousel_dots(scoreboard, count, game_carasol_len)
 
+            # a live score changed: get the roll-over frames ready now (before the
+            # TV delay) so it plays at full speed even on a Pi Zero
+            frames = None
+            if changed:
+                print(f"Score change: {homeAway['away']['team']} {previous['away']}-{previous['home']} -> "
+                      f"{scores_now['away']}-{scores_now['home']} {homeAway['home']['team']}")
+                frames = render.score_change_frames(
+                    data, changed, display_width, display_height, team_ids,
+                    finish=lambda img: render.add_carousel_dots(img, count, game_carasol_len).convert('RGB'))
+
             #TV DELAY
             time.sleep(10)
 
-            if changed:
-                # roll the old score over to the new one
-                print(f"Score change: {homeAway['away']['team']} {previous['away']}-{previous['home']} -> "
-                      f"{scores_now['away']}-{scores_now['home']} {homeAway['home']['team']}")
-                frames = ((render.add_carousel_dots(img, count, game_carasol_len), seconds)
-                          for img, seconds in render.score_change_frames(data, changed, display_width,
-                                                                         display_height, team_ids))
+            if frames:
                 fx.play(matrix, frames)
 
             matrix.SetImage(scoreboard.convert('RGB'), 0,0 )
