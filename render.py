@@ -5,7 +5,7 @@ Created on Wed Dec 22 14:55:06 2021
 @author: Jason
 """
 from PIL import Image
-from PIL import ImageDraw, ImageFilter
+from PIL import ImageChops, ImageDraw, ImageFilter
 
 from io import BytesIO
 import requests
@@ -74,7 +74,59 @@ def add_carousel_dots(image, position, total):
     return image
 
 
-def scoreboard(data, display_width, display_height, team_ids):
+# ---------------------------------------------------------------------------
+# Live score change: the old score scrolls up and out, the new one rolls in
+# from below, lands in yellow and fades back to white.
+# ---------------------------------------------------------------------------
+SCORE_BAND = (20, 31)        # rows the scrolling scores are clipped to (the score itself is rows 20-30)
+SCORE_SCROLL = 12            # pixels the scores travel
+SCORE_HIGHLIGHT = (255, 200, 0)
+
+
+def draw_live_score(img, text, x, y, anim=None):
+    """Draw a live score centred on (x, y).
+
+    anim = None for a plain score, or (old_text, t, glow) where t (0..1) is how
+    far the change has scrolled and glow (0..1) is how yellow the new score is.
+    """
+    draw = ImageDraw.Draw(img)
+    if anim is None:
+        draw.text((x, y), text, font=font_score_large_16, anchor="mm", fill='white')
+        return
+    old_text, t, glow = anim
+    colour = tuple(round(255 + (c - 255) * glow) for c in SCORE_HIGHLIGHT)
+    layer = Image.new('RGBA', img.size, (0, 0, 0, 0))
+    ld = ImageDraw.Draw(layer)
+    if t < 1:
+        ld.text((x, y - SCORE_SCROLL * t), old_text, font=font_score_large_16, anchor="mm", fill='white')
+    ld.text((x, y + SCORE_SCROLL * (1 - t)), text, font=font_score_large_16, anchor="mm", fill=colour)
+    band = Image.new('L', img.size, 0)
+    ImageDraw.Draw(band).rectangle([0, SCORE_BAND[0], img.width, SCORE_BAND[1]], fill=255)
+    mask = ImageChops.multiply(layer.getchannel('A'), band)
+    img.paste(layer.convert('RGB'), (0, 0), mask)
+
+
+def score_change_frames(data, old_scores, display_width, display_height, team_ids):
+    """Frames for a live score change. old_scores = {'away': '14'} etc. for the
+    side(s) whose score changed. Yields (image, seconds)."""
+    def frame(t, glow):
+        anim = {side: (old, t, glow) for side, old in old_scores.items()}
+        return scoreboard(data, display_width, display_height, team_ids, score_anim=anim)
+
+    for _ in range(10):                      # a moment on the old score
+        yield frame(0, 0), 0.06
+    steps = 12
+    for i in range(1, steps + 1):            # roll over, easing in and out
+        t = i / steps
+        t = 4 * t ** 3 if t < 0.5 else 1 - (-2 * t + 2) ** 3 / 2
+        yield frame(t, 1), 0.05
+    for i in range(6):                       # blink the new score
+        yield frame(1, 1 if i % 2 == 0 else 0.35), 0.12
+    for i in range(1, 13):                   # then fade back to white
+        yield frame(1, 1 - i / 12), 0.06
+
+
+def scoreboard(data, display_width, display_height, team_ids, score_anim=None):
     
     # Load logo layout based on if it's a pre/post game display or live in progress game
     if data['scoreboard_type'] in ['pre', 'post']:
@@ -217,20 +269,21 @@ def scoreboard(data, display_width, display_height, team_ids):
             
         awayScore = data['homeAway']['away']['score']
         homeScore = data['homeAway']['home']['score']
-        
+        score_anim = score_anim or {}
+
         text = awayScore
         if team_possession_home_away == 'away':
             w, h = text_size(draw, text)
             pos_loc = (math.floor((display_width)* .20 ) - (w/2)) - 3
             draw.ellipse((pos_loc-2, 25-1, pos_loc+2, 25+1), fill='#5a2c00') 
-        draw.text((math.ceil((display_width)* .20 ), 25), text, font = font_score_large_16, anchor="mm", fill='white') 
+        draw_live_score(scoreboard, text, math.ceil((display_width)* .20 ), 25, score_anim.get('away'))
 
         text = homeScore
         if team_possession_home_away == 'home':
             w, h = text_size(draw, text)
             pos_loc = (math.floor((display_width)* .80 ) + (w/2)) + 3
             draw.ellipse((pos_loc-2, 25-1, pos_loc+2, 25+1), fill='#5a2c00') 
-        draw.text((((display_width)* .80 ), 25), text, font = font_score_large_16, anchor="mm", fill='white') 
+        draw_live_score(scoreboard, text, (display_width)* .80, 25, score_anim.get('home'))
         
     return scoreboard
     
