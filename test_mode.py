@@ -152,8 +152,8 @@ def score_change(team, s, n):
 
 def score_change_images(team, s, n, team_ids, position, total):
     data, old = score_change(team, s, n)
-    for image, seconds in render.score_change_frames(data, old, WIDTH, HEIGHT, team_ids):
-        yield render.add_carousel_dots(image, position, total).convert('RGB'), seconds
+    return render.score_change_frames(data, old, WIDTH, HEIGHT, team_ids,
+                                      finish=lambda img: render.add_carousel_dots(img, position, total).convert('RGB'))
 
 
 def show_scoreboard(matrix, screen, team, s, team_ids, position, total, seconds):
