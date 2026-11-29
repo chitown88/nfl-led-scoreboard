@@ -106,13 +106,33 @@ def draw_live_score(img, text, x, y, anim=None):
     img.paste(layer.convert('RGB'), (0, 0), mask)
 
 
-def score_change_frames(data, old_scores, display_width, display_height, team_ids):
-    """Frames for a live score change. old_scores = {'away': '14'} etc. for the
-    side(s) whose score changed. Yields (image, seconds)."""
-    def frame(t, glow):
-        anim = {side: (old, t, glow) for side, old in old_scores.items()}
-        return scoreboard(data, display_width, display_height, team_ids, score_anim=anim)
+def score_position(side, display_width):
+    """Centre of the away/home score on the live scoreboard."""
+    return (math.ceil(display_width * .20), 25) if side == 'away' else (display_width * .80, 25)
 
+
+def score_change_frames(data, old_scores, display_width, display_height, team_ids, finish=None):
+    """Frames for a live score change. old_scores = {'away': '14'} etc. for the
+    side(s) whose score changed. Returns a list of (image, seconds).
+
+    The scoreboard is drawn once without the changing score(s); each frame then
+    only redraws the digits, which keeps it quick on a Pi Zero. finish(img) is
+    applied to every frame (e.g. to add the game dots).
+    """
+    base = scoreboard(data, display_width, display_height, team_ids, hidden_scores=tuple(old_scores))
+    new_scores = {side: data['homeAway'][side]['score'] for side in old_scores}
+
+    def frame(t, glow):
+        img = base.copy()
+        for side, old in old_scores.items():
+            draw_live_score(img, new_scores[side], *score_position(side, display_width), (old, t, glow))
+        return finish(img) if finish else img
+
+    return list(_score_change_timeline(frame))
+
+
+def _score_change_timeline(frame):
+    """The roll-over timing: frame(t, glow) draws one frame."""
     for _ in range(10):                      # a moment on the old score
         yield frame(0, 0), 0.06
     steps = 12
@@ -126,7 +146,7 @@ def score_change_frames(data, old_scores, display_width, display_height, team_id
         yield frame(1, 1 - i / 12), 0.06
 
 
-def scoreboard(data, display_width, display_height, team_ids, score_anim=None):
+def scoreboard(data, display_width, display_height, team_ids, score_anim=None, hidden_scores=()):
     
     # Load logo layout based on if it's a pre/post game display or live in progress game
     if data['scoreboard_type'] in ['pre', 'post']:
@@ -276,14 +296,16 @@ def scoreboard(data, display_width, display_height, team_ids, score_anim=None):
             w, h = text_size(draw, text)
             pos_loc = (math.floor((display_width)* .20 ) - (w/2)) - 3
             draw.ellipse((pos_loc-2, 25-1, pos_loc+2, 25+1), fill='#5a2c00') 
-        draw_live_score(scoreboard, text, math.ceil((display_width)* .20 ), 25, score_anim.get('away'))
+        if 'away' not in hidden_scores:
+            draw_live_score(scoreboard, text, *score_position('away', display_width), score_anim.get('away'))
 
         text = homeScore
         if team_possession_home_away == 'home':
             w, h = text_size(draw, text)
             pos_loc = (math.floor((display_width)* .80 ) + (w/2)) + 3
             draw.ellipse((pos_loc-2, 25-1, pos_loc+2, 25+1), fill='#5a2c00') 
-        draw_live_score(scoreboard, text, (display_width)* .80, 25, score_anim.get('home'))
+        if 'home' not in hidden_scores:
+            draw_live_score(scoreboard, text, *score_position('home', display_width), score_anim.get('home'))
         
     return scoreboard
     
