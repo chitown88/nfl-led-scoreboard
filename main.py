@@ -18,9 +18,9 @@ import argparse
 arg_parser = argparse.ArgumentParser(description='NFL LED Scoreboard')
 arg_parser.add_argument('--production', '-production', action='store_true',
                         help='drive the physical LED matrix instead of the emulator')
-arg_parser.add_argument('--test', nargs='*', choices=['pre', 'post', 'live', 'summary', 'update', 'startup'], metavar='SCREEN',
+arg_parser.add_argument('--test', nargs='*', choices=['pre', 'post', 'live', 'score', 'summary', 'update', 'startup'], metavar='SCREEN',
                         help='show dummy data from test_data.json instead of ESPN. '
-                             'Optionally pick screens: pre post live summary update startup (default: all)')
+                             'Optionally pick screens: pre post live score summary update startup (default: all)')
 arg_parser.add_argument('--teams', nargs='+', type=str.upper, metavar='TEAM',
                         help='with --test, only show these teams, e.g. --teams NYG LAR')
 arg_parser.add_argument('--images', action='store_true',
@@ -85,14 +85,19 @@ if args.test is not None:
     test_mode.run(matrix, screens=args.test, teams=args.teams)
     sys.exit(0)
 
-import startup_animation
-startup_animation.intro(matrix)
-
-# Pi only: update from GitHub first if version.json there is newer
+# Pi only: check for an update FIRST, before anything that could crash, so a
+# mistake in any other file can always be fixed by pushing a new version
 if args.production:
-    startup_animation.checking_updates(matrix)
     import updater
     updater.check_for_update(matrix, force=True)
+
+# The startup animation is optional: if it breaks, the scoreboard still starts
+try:
+    import startup_animation
+    startup_animation.intro(matrix)
+except Exception as e:
+    print(f'Startup animation failed, skipping it: {e}')
+    startup_animation = None
 
 
 def load_everything(step):
@@ -116,9 +121,33 @@ def load_everything(step):
 
 
 import requests
+import time
+
+
+def load_without_animation():
+    """Plain loading, used if the startup animation isn't available."""
+    while True:
+        try:
+            load_everything(lambda text, progress: print(f'Startup: {text.lower()}'))
+            return
+        except requests.exceptions.RequestException as e:
+            print(f'Startup: no connection ({e}), retrying in 10s')
+            time.sleep(10)
+
+
 # no internet yet (e.g. straight after the Pi boots): show NO CONNECTION and retry
-startup_animation.Loader(matrix, retry_on=(requests.exceptions.RequestException,)).run(load_everything)
-startup_animation.kickoff(matrix)
+loaded = False
+if startup_animation is not None:
+    try:
+        startup_animation.Loader(matrix, retry_on=(requests.exceptions.RequestException,)).run(load_everything)
+        loaded = True
+        startup_animation.kickoff(matrix)
+    except KeyboardInterrupt:
+        raise
+    except Exception as e:
+        print(f'Startup failed with the animation ({e}), trying once more without it')
+if not loaded:
+    load_without_animation()
 
 import scoreboard_logo_config
 layout_team_pregame = scoreboard_logo_config.layout_team_pregame
