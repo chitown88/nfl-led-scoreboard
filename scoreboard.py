@@ -195,7 +195,7 @@ def run_scoreboard(matrix, display_width, display_height):
 
             matrix.SetImage(scoreboard.convert('RGB'), 0,0 )
             
-            sleep_delay = 9
+            sleep_delay = 5
             #sleep_delay = 2
             if scoreboard_type in ['pre','post']:
                 sleep_delay = 5
