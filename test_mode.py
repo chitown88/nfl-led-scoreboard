@@ -34,7 +34,7 @@ from paths import BASE_DIR
 
 TEST_DATA_FILE = os.path.join(BASE_DIR, 'test_data.json')
 OUTPUT_DIR = os.path.join(BASE_DIR, 'test_output')
-ALL_SCREENS = ['startup', 'pre', 'post', 'live', 'summary', 'update']
+ALL_SCREENS = ['startup', 'pre', 'post', 'live', 'score', 'summary', 'update']
 WIDTH, HEIGHT = 64, 32
 SUMMARY_SCROLL = [('top', 0), ('middle', -21), ('bottom', -42)]   # where team_summary.py pauses
 
@@ -140,6 +140,22 @@ def scoreboard_frame(screen, team, s, team_ids, position, total):
     return render.add_carousel_dots(image, position, total).convert('RGB')
 
 
+def score_change(team, s, n):
+    """A live game where one side has just scored: (data, {side: old score}).
+    Alternates which side scored, and between a touchdown (+7) and a field goal (+3)."""
+    data = live_game(team, s)
+    side = 'away' if n % 2 == 0 else 'home'
+    new = int(data['homeAway'][side]['score'] or 0)
+    old = max(0, new - (7 if n % 4 < 2 else 3))
+    return data, {side: str(old)}
+
+
+def score_change_images(team, s, n, team_ids, position, total):
+    data, old = score_change(team, s, n)
+    for image, seconds in render.score_change_frames(data, old, WIDTH, HEIGHT, team_ids):
+        yield render.add_carousel_dots(image, position, total).convert('RGB'), seconds
+
+
 def show_scoreboard(matrix, screen, team, s, team_ids, position, total, seconds):
     matrix.SetImage(scoreboard_frame(screen, team, s, team_ids, position, total), 0, 0)
     time.sleep(seconds)
@@ -206,6 +222,19 @@ def save_images(screens=None, teams=None):
             print(f'Saved {path}')
             continue
 
+        if screen == 'score':
+            # every third frame of the roll-over, for a few teams (or each picked team)
+            tiles = []
+            for n, team in enumerate(teams if filtered else teams[:4]):
+                s = test_data['live'][n % len(test_data['live'])]
+                frames = list(score_change_images(team, s, n, team_ids, n % carousel + 1, carousel))
+                tiles += [(f'{team} frame {k + 1}', image) for k, (image, _) in enumerate(frames) if k % 3 == 0]
+            sheet = contact_sheet(tiles, 'LIVE SCORE CHANGE - every third frame', scale, 7)
+            path = os.path.join(OUTPUT_DIR, 'test_score.png')
+            sheet.save(path)
+            print(f'Saved {path}')
+            continue
+
         scenarios = test_data['team_summary' if screen == 'summary' else screen]
         tiles = []
         for n, team in enumerate(teams):
@@ -255,7 +284,7 @@ def run(matrix, screens=None, teams=None):
                     print('  startup animation (with a no-connection retry)')
                     update_animation.play(matrix, startup_animation.preview_frames())
                     continue
-                scenarios = test_data['team_summary' if screen == 'summary' else screen]
+                scenarios = test_data['live' if screen == 'score' else 'team_summary' if screen == 'summary' else screen]
 
                 for n, team in enumerate(teams):
                     # rotate each pass, so a team gets a different scenario every time round
@@ -266,6 +295,10 @@ def run(matrix, screens=None, teams=None):
 
                     if screen == 'summary':
                         show_team_summary(matrix, summary_data(team, s), test_data['team_summary_pause'])
+                    elif screen == 'score':
+                        update_animation.play(matrix, score_change_images(team, s, n, team_ids,
+                                                                          n % carousel + 1, carousel))
+                        time.sleep(seconds)
                     else:
                         show_scoreboard(matrix, screen, team, s, team_ids,
                                         position=n % carousel + 1, total=carousel, seconds=seconds)
