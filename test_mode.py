@@ -152,7 +152,7 @@ def score_change(team, s, n):
 
 def score_change_images(team, s, n, team_ids, position, total):
     data, old = score_change(team, s, n)
-    return render.score_change_frames(data, old, WIDTH, HEIGHT, team_ids,
+    return render.score_update_frames(data, old, WIDTH, HEIGHT, team_ids,
                                       finish=lambda img: render.add_carousel_dots(img, position, total).convert('RGB'))
 
 
