@@ -111,24 +111,71 @@ def score_position(side, display_width):
     return (math.ceil(display_width * .20), 25) if side == 'away' else (display_width * .80, 25)
 
 
-def score_change_frames(data, old_scores, display_width, display_height, team_ids, finish=None):
-    """Frames for a live score change. old_scores = {'away': '14'} etc. for the
-    side(s) whose score changed. Returns a list of (image, seconds).
+def live_header(data):
+    """Quarter and clock for the score-update card, e.g. '2nd 4:12' or 'HALF'."""
+    if data.get('isHalftime'):
+        return 'HALF'
+    quarter = {1: '1st', 2: '2nd', 3: '3rd', 4: '4th'}.get(data['quarter'], 'OT')
+    return f"{quarter} {data['timeRemaining']}".strip()
 
-    The scoreboard is drawn once without the changing score(s); each frame then
-    only redraws the digits, which keeps it quick on a Pi Zero. finish(img) is
-    applied to every frame (e.g. to add the game dots).
+
+def draw_update_score(img, away, home, y, anims, display_width):
+    """The big 'away-home' score on the update card. The away score is right-
+    aligned to the dash and the home score left-aligned after it, so a score
+    that changes width doesn't push the other one around. anims = {side:
+    (old_text, t, glow)} for the side(s) rolling over."""
+    draw = ImageDraw.Draw(img)
+    width = lambda t: draw.textlength(t, font=font_score_large_16)
+    left = display_width / 2 - (width(away) + width('-') + width(home)) / 2
+    dash_x = left + width(away)
+    draw.text((dash_x, y), '-', font=font_score_large_16, anchor='lm', fill='white')
+    for side, text, x, anchor in (('away', away, dash_x, 'rm'), ('home', home, dash_x + width('-'), 'lm')):
+        anim = anims.get(side)
+        if anim is None:
+            draw.text((x, y), text, font=font_score_large_16, anchor=anchor, fill='white')
+            continue
+        old_text, t, glow = anim
+        colour = tuple(round(255 + (c - 255) * glow) for c in SCORE_HIGHLIGHT)
+        layer = Image.new('RGBA', img.size, (0, 0, 0, 0))
+        ld = ImageDraw.Draw(layer)
+        if t < 1:
+            ld.text((x, y - SCORE_SCROLL * t), old_text, font=font_score_large_16, anchor=anchor, fill='white')
+        ld.text((x, y + SCORE_SCROLL * (1 - t)), text, font=font_score_large_16, anchor=anchor, fill=colour)
+        band = Image.new('L', img.size, 0)
+        ImageDraw.Draw(band).rectangle([0, y - 5, img.width, y + 6], fill=255)
+        img.paste(layer.convert('RGB'), (0, 0), ImageChops.multiply(layer.getchannel('A'), band))
+
+
+def score_update_frames(data, old_scores, display_width, display_height, team_ids, finish=None):
+    """A live score changed: show a score-update card in the final-score layout
+    (logos either side, big score in the middle, quarter and clock on top), roll
+    the changed score over, hold it, then cross-fade to the normal live view.
+
+    old_scores = {'away': '14'} etc. for the side(s) whose score changed.
+    finish(img) is applied to every frame (e.g. to add the game dots).
+    Returns a list of (image, seconds); everything is drawn up front, so it
+    plays at full speed on a Pi Zero.
     """
-    base = scoreboard(data, display_width, display_height, team_ids, hidden_scores=tuple(old_scores))
-    new_scores = {side: data['homeAway'][side]['score'] for side in old_scores}
+    finish = finish or (lambda img: img)
+    card = dict(data, scoreboard_type='post')
+    base = scoreboard(card, display_width, display_height, team_ids,
+                      hidden_scores=('away', 'home'), header=live_header(data))
+    away, home = data['homeAway']['away']['score'], data['homeAway']['home']['score']
+    y = scoreboard_logo_config.final_score_position
 
     def frame(t, glow):
         img = base.copy()
-        for side, old in old_scores.items():
-            draw_live_score(img, new_scores[side], *score_position(side, display_width), (old, t, glow))
-        return finish(img) if finish else img
+        draw_update_score(img, away, home, y, {side: (old, t, glow) for side, old in old_scores.items()},
+                          display_width)
+        return finish(img)
 
-    return list(_score_change_timeline(frame))
+    frames = list(_score_change_timeline(frame))
+    frames.append((frame(1, 0), 2.0))                       # hold the new score
+    live = finish(scoreboard(data, display_width, display_height, team_ids))
+    last = frames[-1][0]
+    for k in range(1, 7):                                   # cross-fade to the live view
+        frames.append((Image.blend(last.convert('RGB'), live.convert('RGB'), k / 6), 0.06))
+    return frames
 
 
 def _score_change_timeline(frame):
@@ -146,7 +193,7 @@ def _score_change_timeline(frame):
         yield frame(1, 1 - i / 12), 0.06
 
 
-def scoreboard(data, display_width, display_height, team_ids, score_anim=None, hidden_scores=()):
+def scoreboard(data, display_width, display_height, team_ids, score_anim=None, hidden_scores=(), header=None):
     
     # Load logo layout based on if it's a pre/post game display or live in progress game
     if data['scoreboard_type'] in ['pre', 'post']:
@@ -208,8 +255,19 @@ def scoreboard(data, display_width, display_height, team_ids, score_anim=None, h
         w, h = text_size(draw, text)
         draw.text((((display_width)/2 ), scoreboard_logo_config.final_score_position), text, font = font_score_large_16, anchor="mm") 
     elif data['scoreboard_type'] == 'post':
-        text = 'FINAL'
+        text = header or 'FINAL'
         w, h = text_size(draw, text)
+        if header:
+            # score-update card: fade the logos out behind the quarter/clock,
+            # like the score, so the lights don't run into each other
+            hw = draw.textlength(text, font=font_04B_24__8)
+            mask = Image.new("L", scoreboard.size, 0)
+            ImageDraw.Draw(mask).rounded_rectangle(
+                [math.floor(display_width/2 - hw/2) - 3, -2, math.ceil(display_width/2 + hw/2) + 2, 9],
+                fill=255, radius=4)
+            scoreboard = Image.composite(Image.new('RGB', scoreboard.size, "black"), scoreboard,
+                                         mask.filter(ImageFilter.GaussianBlur(1.5)))
+            draw = ImageDraw.Draw(scoreboard)
         draw.text((((display_width)/2 ), 4), text, font = font_04B_24__8, anchor="mm")         
         
         awayScore = data['homeAway']['away']['score']
@@ -232,7 +290,8 @@ def scoreboard(data, display_width, display_height, team_ids, score_anim=None, h
             scoreboard = Image.composite(canvas, scoreboard, mask_blur)
 
         draw = ImageDraw.Draw(scoreboard)
-        draw.text((((display_width)/2 ), scoreboard_logo_config.final_score_position), score_text, font = font_score_large_16, anchor="mm") 
+        if not hidden_scores:
+            draw.text((((display_width)/2 ), scoreboard_logo_config.final_score_position), score_text, font = font_score_large_16, anchor="mm") 
 
         
     elif data['scoreboard_type'] == 'in':
