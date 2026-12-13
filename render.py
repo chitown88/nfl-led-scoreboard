@@ -443,6 +443,9 @@ def team_summary(data, display_width, display_height, x, y):
     elif data['lastGameOutcome'] == '^':
         color = 'green'
         additionalText = 'LIVE'
+    else:   # e.g. '-' when there's no previous game
+        color = 'white'
+        additionalText = ''
         
     w, h = text_size(draw, data['lastGameOutcome'], font = font_04B_24__8)
     draw.text((x, h+y+29), data['lastGameOutcome'], font = font_04B_24__8, fill=color , anchor="lt") 
