@@ -41,6 +41,16 @@ def find_division_place(node, team_id):
             return result
     return None
 
+def competitor_score(competitor):
+    """A team's score in a game, as text. ESPN leaves 'score' out of games that
+    haven't produced one yet (just kicked off, postponed, still to be played),
+    so treat those as 0."""
+    score = competitor.get('score')
+    if isinstance(score, dict):
+        return score.get('displayValue') or '0'
+    return str(score) if score not in (None, '') else '0'
+
+
 def run_team_summary(matrix, display_width, display_height):
     url = 'http://sports.core.api.espn.com/v2/sports/football/leagues/nfl/calendar/ondays'
     jsonData = requests.get(url).json()
@@ -124,11 +134,16 @@ def run_team_summary(matrix, display_width, display_height):
                 nextGameIdx = None
                 live = False
             
-        for each in events[lastGameIdx]['competitions'][0]['competitors']:
-            if events[lastGameIdx]['competitions'][0]['status']['type']['state'] == 'in':
+        # no game before the next one (e.g. start of the season): idx - 1 would be
+        # -1, which Python reads as the LAST game of the season
+        lastGame = events[lastGameIdx] if lastGameIdx >= 0 else None
+        favoriteTeamScore, oppTeamScore = '0', '0'
+        lastGameOpp, lastHomeAway = '', ''
+        for each in (lastGame['competitions'][0]['competitors'] if lastGame else []):
+            if lastGame['competitions'][0]['status']['type']['state'] == 'in':
                 live = True
             if each['id'] == teamId:
-                favoriteTeamScore = each['score']['displayValue']
+                favoriteTeamScore = competitor_score(each)
                 favoriteTeamHomeAway = each['homeAway']
                 if favoriteTeamHomeAway == 'away':
                     lastHomeAway = '@'
@@ -136,7 +151,7 @@ def run_team_summary(matrix, display_width, display_height):
                     lastHomeAway = 'VS'
             else:
                 lastGameOpp = each['team']['abbreviation']
-                oppTeamScore = each['score']['displayValue']
+                oppTeamScore = competitor_score(each)
                 
         if int(favoriteTeamScore) > int(oppTeamScore):
             winLoss = 'W' 
@@ -147,6 +162,8 @@ def run_team_summary(matrix, display_width, display_height):
             
         if live == True:
             winLoss = '^'
+        if lastGame is None:
+            winLoss = '-'
     
         postSeason = True
         if nextGameIdx != None:
@@ -227,7 +244,7 @@ def run_team_summary(matrix, display_width, display_height):
             'record':record,
             'lastGameOpp': f'{lastHomeAway} {lastGameOpp}',
             'lastGameOutcome':f'{winLoss}',
-            'lastGameScore': f'{favoriteTeamScore}-{oppTeamScore}',
+            'lastGameScore': f'{favoriteTeamScore}-{oppTeamScore}' if lastGame else '',
             'nextGameDate': f'{nextGameDate}',
             'nextGameTime': f'{nextGameTime}',
             'nextGameOpp': f'{nextHomeAway} {nextGameOpp}',
@@ -249,18 +266,4 @@ def run_team_summary(matrix, display_width, display_height):
                 break
     
         #print('done')    
-        time.sleep(6)    
-    
-
-    
-    
-        
-    
-
-
-
-
-
-
-
-
+        time.sleep(6)
